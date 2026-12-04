@@ -1,5 +1,6 @@
 import { Resend } from 'resend'
 import { COMPANY } from './constants'
+import { singleLine } from './validate'
 
 let _resend: Resend | null = null
 
@@ -14,7 +15,7 @@ function getResend(): Resend {
  * failed send from a successful one instead of silently treating both as success.
  */
 async function deliver(payload: Parameters<Resend['emails']['send']>[0]) {
-  const { data, error } = await getResend().emails.send(payload)
+  const { data, error } = await getResend().emails.send({ ...payload, subject: singleLine(payload.subject ?? '') } as typeof payload)
   if (error) throw new Error(`${error.name}: ${error.message}`)
   return data
 }
@@ -148,38 +149,6 @@ export async function sendContactEmail({
       </ul>
       <h3>Message</h3>
       <p>${escapeHtml(message).replace(/\n/g, '<br>')}</p>
-    `,
-  })
-}
-
-export async function sendOrderConfirmation({
-  customerName,
-  customerEmail,
-  orderNumber,
-  items,
-  total,
-}: {
-  customerName: string
-  customerEmail: string
-  orderNumber: string
-  items: { name: string; quantity: number; price: number }[]
-  total: number
-}) {
-  const itemsHtml = items
-    .map((i) => `<li>${escapeHtml(i.name)} × ${i.quantity} — $${(i.price / 100).toFixed(2)}</li>`)
-    .join('')
-
-  return deliver({
-    from: FROM,
-    to: customerEmail,
-    subject: `Order Confirmed – #${orderNumber}`,
-    html: `
-      <h2>Order Confirmed</h2>
-      <p>Hi ${escapeHtml(customerName)}, thank you for your order!</p>
-      <ul>${itemsHtml}</ul>
-      <p><strong>Total: $${(total / 100).toFixed(2)}</strong></p>
-      <p>Order number: <strong>#${escapeHtml(orderNumber)}</strong></p>
-      <p>Questions? Contact us at ${COMPANY.email} or ${COMPANY.phone}.</p>
     `,
   })
 }

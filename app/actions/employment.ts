@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { sendContactEmail } from '@/lib/email'
 import { screenSubmission, checkRateLimit, describeError } from '@/lib/form-guard'
+import { verifyTurnstile } from '@/lib/turnstile'
+import { personName, emailAddress, phoneNumber, freeText } from '@/lib/validate'
 import { SECURITY_CLEARANCES, SHIFT_OPTIONS, WORK_DAYS } from '@/lib/constants'
 import {
   type ActionResult,
@@ -17,19 +19,16 @@ const SINGLES = ['name', 'phone', 'email', 'startDate', 'shift', 'citizen', 'cle
 const MULTIS = ['days']
 
 const schema = z.object({
-  name: z.string().min(2, 'Please enter your full name').max(100, 'Please keep your name under 100 characters'),
-  email: z.string().email('Please enter a valid email address, like jane@example.com'),
-  phone: z
-    .string()
-    .min(6, 'Please enter a phone number we can reach you on')
-    .max(20, 'Please keep your phone number under 20 characters'),
+  name: personName,
+  email: emailAddress,
+  phone: phoneNumber,
   days: z.array(z.enum(WORK_DAYS)).min(1, 'Please choose at least one day you can work'),
   shift: z.enum(SHIFT_OPTIONS, 'Please choose a preferred shift'),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Please choose the date you could start'),
   citizen: z.enum(['Yes', 'No'], 'Please say whether you have the right to work in Australia'),
   clearance: z.enum(SECURITY_CLEARANCES, 'Please choose your highest security clearance'),
   hasExperience: z.string().optional(),
-  message: z.string().max(1000, 'Please keep this under 1,000 characters').optional(),
+  message: freeText(1000, 'Please keep this under 1,000 characters').optional(),
   privacyConsent: z
     .preprocess((v) => v === 'true', z.boolean())
     .refine((v) => v === true, { message: 'Please tick the box to accept the privacy policy' }),
@@ -61,11 +60,20 @@ export async function submitEmploymentApplication(
     return { success: false, error: FIX_FIELDS_MESSAGE, fieldErrors: fieldErrorsFrom(parsed.error), values }
   }
 
+  const human = await verifyTurnstile(formData)
+  if (!human.ok) return { success: false, error: human.error, values }
+
   const limit = await checkRateLimit('employment')
   if (!limit.ok) return { success: false, error: limit.error, values }
 
   const { name, email, phone, days, shift, startDate, citizen, clearance, hasExperience, message } = parsed.data
   const daysAvailable = days.join(', ')
+
+  // The same person applying again within ten minutes is a resend: acknowledged, not stored twice.
+  const repeat = await prisma.jobApplication
+    .findFirst({ where: { email, createdAt: { gte: new Date(Date.now() - 10 * 60 * 1000) } }, select: { id: true } })
+    .catch(() => null)
+  if (repeat) return { success: true }
 
   // 1. Save first, so the application survives even if the email can't be sent.
   let applicationId: string | null = null

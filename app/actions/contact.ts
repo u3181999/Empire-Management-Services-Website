@@ -4,6 +4,9 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { sendContactEmail } from '@/lib/email'
 import { screenSubmission, checkRateLimit, describeError } from '@/lib/form-guard'
+import { verifyTurnstile } from '@/lib/turnstile'
+import { personName, emailAddress, phoneNumber, freeText } from '@/lib/validate'
+import { COMPANY } from '@/lib/constants'
 import { CONTACT_SUBJECTS } from '@/lib/constants'
 import {
   type ActionResult,
@@ -15,15 +18,17 @@ import {
 
 const FIELDS = ['name', 'email', 'phone', 'subject', 'message']
 
+// Most messages one email address can send in 24 hours.
+const MAX_ENQUIRIES_PER_EMAIL_PER_DAY = 5
+
 const schema = z.object({
-  name: z.string().min(2, 'Please enter your full name').max(100, 'Please keep your name under 100 characters'),
-  email: z.string().email('Please enter a valid email address, like jane@company.com.au'),
-  phone: z.string().max(20, 'Please keep your phone number under 20 characters').optional(),
+  name: personName,
+  email: emailAddress,
+  phone: phoneNumber.optional(),
   subject: z.enum(CONTACT_SUBJECTS, 'Please choose a subject'),
-  message: z
-    .string()
-    .min(10, 'Please write at least 10 characters so we know how to help')
-    .max(2000, 'Please keep your message under 2,000 characters'),
+  message: freeText(2000, 'Please keep your message under 2,000 characters').refine((v) => v.trim().length >= 10, {
+    message: 'Please write at least 10 characters so we know how to help',
+  }),
 })
 
 export async function submitContact(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
@@ -43,8 +48,24 @@ export async function submitContact(_prev: ActionResult | null, formData: FormDa
     return { success: false, error: FIX_FIELDS_MESSAGE, fieldErrors: fieldErrorsFrom(parsed.error), values }
   }
 
+  const human = await verifyTurnstile(formData)
+  if (!human.ok) return { success: false, error: human.error, values }
+
   const limit = await checkRateLimit('contact')
   if (!limit.ok) return { success: false, error: limit.error, values }
+
+  try {
+    const { email, subject, message } = parsed.data
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000)
+    const recent = await prisma.enquiry.findMany({ where: { email, createdAt: { gte: since } }, select: { subject: true, message: true } })
+    // The same message sent again is acknowledged but not stored or emailed twice.
+    if (recent.some((e) => e.subject === subject && e.message === message)) return { success: true }
+    if (recent.length >= MAX_ENQUIRIES_PER_EMAIL_PER_DAY) {
+      return { success: false, error: `We already have several messages from this email address today. Please call us on ${COMPANY.phone}.`, values }
+    }
+  } catch (error) {
+    console.error('[contact] could not check for repeats', describeError(error))
+  }
 
   // 1. Save first, so the enquiry survives even if the email can't be sent.
   let enquiryId: string | null = null

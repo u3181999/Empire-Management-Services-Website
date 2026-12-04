@@ -6,6 +6,8 @@ import { sendBookingReceivedToCustomer, sendBookingNotificationToAdmin } from '@
 import { SERVICES, LOCATIONS, TIME_SLOTS } from '@/lib/constants'
 import { todayInCanberra, latestBookingDate, isRealDate } from '@/lib/dates'
 import { screenSubmission, checkRateLimit, describeError } from '@/lib/form-guard'
+import { verifyTurnstile } from '@/lib/turnstile'
+import { personName, emailAddress, phoneNumber, freeText } from '@/lib/validate'
 import {
   type FieldErrors,
   type FormValues,
@@ -18,29 +20,16 @@ import {
 // Most booking requests one email address can make in 24 hours. Stops the form being used
 // to flood someone else's inbox with acknowledgement emails.
 const MAX_BOOKINGS_PER_EMAIL_PER_DAY = 3
+// Across everyone. Beyond this, bookings are still saved and the office still told, but no acknowledgement is sent
+// to the typed address, so a flood from many connections cannot turn the form into a bulk mailer.
+const MAX_CUSTOMER_EMAILS_PER_DAY = 40
 
 const FIELDS = ['customerName', 'customerPhone', 'customerEmail', 'locationId', 'serviceId', 'date', 'timeSlot', 'notes']
 
 const schema = z.object({
-  customerName: z
-    .string()
-    .min(2, 'Please enter your full name')
-    .max(100, 'Please keep your name under 100 characters')
-    // Anything a real name or business contact might contain, but no control characters or markup.
-    .refine((n) => !/[<>\p{Cc}]/u.test(n), { message: 'Please remove any < or > characters from your name' }),
-  customerEmail: z
-    .string()
-    .max(254, 'Please enter a valid email address, like jane@company.com.au')
-    .email('Please enter a valid email address, like jane@company.com.au')
-    // Stored in lower case so the "3 requests per day" limit cannot be dodged with Jane@ vs jane@.
-    .transform((e) => e.toLowerCase()),
-  customerPhone: z
-    .string()
-    .max(20, 'Please keep your phone number under 20 characters')
-    .regex(/^\+?[\d\s()-]+$/, 'Please use only numbers, spaces, + ( ) and - in your phone number')
-    .refine((p) => p.replace(/\D/g, '').length >= 8, {
-      message: 'Please enter a phone number we can reach you on, with the area code',
-    }),
+  customerName: personName,
+  customerEmail: emailAddress,
+  customerPhone: phoneNumber,
   locationId: z.string().min(1, 'Please choose a location'),
   serviceId: z.string().min(1, 'Please choose a service'),
   date: z
@@ -51,7 +40,7 @@ const schema = z.object({
       message: 'Please choose a date within the next 12 months, or call us for longer-term arrangements',
     }),
   timeSlot: z.enum(TIME_SLOTS, 'Please choose a time'),
-  notes: z.string().max(1000, 'Please keep your notes under 1,000 characters').optional(),
+  notes: freeText(1000, 'Please keep your notes under 1,000 characters').optional(),
 })
 
 type BookingResult =
@@ -97,6 +86,9 @@ export async function submitBooking(_prev: BookingResult | null, formData: FormD
     return { success: false, error: FIX_FIELDS_MESSAGE, fieldErrors, values }
   }
 
+  const human = await verifyTurnstile(formData)
+  if (!human.ok) return { success: false, error: human.error, values }
+
   const limit = await checkRateLimit('booking')
   if (!limit.ok) return { success: false, error: limit.error, values }
 
@@ -112,6 +104,19 @@ export async function submitBooking(_prev: BookingResult | null, formData: FormD
         'We already have several booking requests from this email address today. Please call us to arrange anything further.'
       return { success: false, error: message, fieldErrors: { customerEmail: message }, values }
     }
+
+    // A double click or a resend of the same request is not saved or emailed twice.
+    const duplicate = await prisma.booking.findFirst({
+      where: {
+        customerEmail,
+        date: new Date(date),
+        timeSlot,
+        service: { slug: serviceId },
+        createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+      select: { reference: true },
+    })
+    if (duplicate) return { success: true, reference: duplicate.reference }
 
     let dbLocation = await prisma.location.findUnique({ where: { slug: locationId } })
     if (!dbLocation) {
@@ -157,8 +162,11 @@ export async function submitBooking(_prev: BookingResult | null, formData: FormD
       weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC',
     })
 
+    const today = await prisma.booking.count({ where: { createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } } })
+    if (today > MAX_CUSTOMER_EMAILS_PER_DAY) console.warn('[booking] daily acknowledgement limit reached; not emailing the customer')
+
     const emailResults = await Promise.allSettled([
-      sendBookingReceivedToCustomer({
+      today > MAX_CUSTOMER_EMAILS_PER_DAY ? Promise.resolve(null) : sendBookingReceivedToCustomer({
         customerName,
         customerEmail,
         service: service.name,

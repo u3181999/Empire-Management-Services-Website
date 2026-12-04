@@ -47,7 +47,7 @@ export default function ContactForm({ serviceName, presetSubject }: { serviceNam
 
   return (
     <form action={action} className="space-y-5">
-      <FormGuardFields />
+      <FormGuardFields attempt={state} />
       <ErrorSummary error={state?.error} fieldErrors={state?.fieldErrors} labels={LABELS} />
 
       <div className="grid sm:grid-cols-2 gap-4">

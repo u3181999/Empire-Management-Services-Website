@@ -52,7 +52,7 @@ export default function BookingForm() {
 
   return (
     <form action={action} className="space-y-6">
-      <FormGuardFields />
+      <FormGuardFields attempt={state} />
       <h2 className="text-xl font-bold text-[#102a43]">Your Details</h2>
 
       <ErrorSummary error={failure?.error} fieldErrors={failure?.fieldErrors} labels={LABELS} />
