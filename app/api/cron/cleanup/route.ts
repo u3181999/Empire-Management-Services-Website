@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma'
 
 // Daily retention clean-up (scheduled in vercel.json). Keeps us to what the Privacy Policy promises:
 //   - contact enquiries: 12 months
+//   - booking records: 7 years
+//   - admin activity log: 12 months
 //   - employment applications: 6 months
 //   - spam-guard hit rows: 2 days (only ever needed for the rate-limit window)
 // Vercel calls this with `Authorization: Bearer $CRON_SECRET`; anything else is refused.
@@ -28,14 +30,17 @@ export async function GET(request: Request) {
     return new Response('Unauthorized', { status: 401 })
   }
 
-  const [enquiries, applications, formHits] = await Promise.all([
+  const [bookings, auditRows, enquiries, applications, formHits] = await Promise.all([
+    prisma.booking.deleteMany({ where: { createdAt: { lt: monthsAgo(7 * 12) } } }),
+    prisma.adminAudit.deleteMany({ where: { createdAt: { lt: monthsAgo(12) } } }),
     prisma.enquiry.deleteMany({ where: { createdAt: { lt: monthsAgo(12) } } }),
     prisma.jobApplication.deleteMany({ where: { createdAt: { lt: monthsAgo(6) } } }),
     prisma.formHit.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) } } }),
   ])
 
+  console.log('[cleanup] ran', { bookings: bookings.count, enquiries: enquiries.count, applications: applications.count, formHits: formHits.count })
   return Response.json({
     ok: true,
-    deleted: { enquiries: enquiries.count, applications: applications.count, formHits: formHits.count },
+    deleted: { bookings: bookings.count, auditRows: auditRows.count, enquiries: enquiries.count, applications: applications.count, formHits: formHits.count },
   })
 }

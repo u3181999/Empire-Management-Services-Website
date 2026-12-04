@@ -27,14 +27,17 @@ if (process.env.VERCEL_ENV === 'production') {
 //   img-src https:   OpenStreetMap map tiles (Leaflet), blog images, link previews
 //   frame-src google the Google Maps embed on the NSW location page
 //   connect-src self Vercel Web Analytics reports to our own domain (/_vercel/insights)
+// Cloudflare Turnstile is only allowed when it is switched on (see lib/turnstile.ts).
+const turnstile = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ? ' https://challenges.cloudflare.com' : ''
+
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline'" + turnstile,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "connect-src 'self'",
-  "frame-src https://www.google.com https://maps.google.com",
+  "frame-src https://www.google.com https://maps.google.com" + turnstile,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -73,6 +76,8 @@ const OLD_SITE_REDIRECTS = Object.entries(OLD_SITE_PAGES).map(([source, destinat
 const nextConfig: NextConfig = {
   serverExternalPackages: ['@prisma/client', 'prisma'],
   poweredByHeader: false, // don't advertise "X-Powered-By: Next.js"
+  // Forms are small text; the admin blog editor is the largest thing sent. Anything bigger is refused.
+  experimental: { serverActions: { bodySizeLimit: '200kb' } },
   async redirects() {
     // The news now lives under Blog > Industry News.
     return [
@@ -100,7 +105,16 @@ const nextConfig: NextConfig = {
           { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+          { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
           ...(isProd ? [{ key: 'Content-Security-Policy', value: contentSecurityPolicy }] : []),
+        ],
+      },
+      // Admin pages show customer details: never keep a copy in any cache, and never list them in search.
+      {
+        source: '/admin/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'no-store' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
       },
       // The same site is also reachable at Vercel's own *.vercel.app addresses (the project address, and one per
