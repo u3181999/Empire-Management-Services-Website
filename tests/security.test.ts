@@ -34,8 +34,9 @@ test('stored secrets are encrypted, tamper-evident and survive key rotation', ()
   process.env.MFA_ENCRYPTION_KEY_PREVIOUS = process.env.NEXTAUTH_SECRET
   process.env.MFA_ENCRYPTION_KEY = 'a-new-key'
   assert.deepEqual(decryptSecret(stored), { secret: 'JBSWY3DPEHPK3PXP', stale: true })
-  delete process.env.MFA_ENCRYPTION_KEY
   delete process.env.MFA_ENCRYPTION_KEY_PREVIOUS
+  assert.deepEqual(decryptSecret(stored), { secret: 'JBSWY3DPEHPK3PXP', stale: true }, 'adding the key later never locks anyone out')
+  delete process.env.MFA_ENCRYPTION_KEY
 })
 
 test('recovery codes are unique and matched without regard to dashes or case', () => {

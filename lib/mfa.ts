@@ -6,7 +6,8 @@ import { Secret, TOTP } from 'otpauth'
 // The shared secret is encrypted in the database with AES-256-GCM. The key is derived from a value that lives only
 // in the hosting settings (never in the database): MFA_ENCRYPTION_KEY if set, otherwise NEXTAUTH_SECRET.
 // To rotate the key: put the old value in MFA_ENCRYPTION_KEY_PREVIOUS and the new one in MFA_ENCRYPTION_KEY;
-// existing secrets keep working and are re-encrypted with the new key at the next sign-in.
+// existing secrets keep working and are re-encrypted with the new key at the next sign-in. Secrets saved before
+// MFA_ENCRYPTION_KEY existed (encrypted with NEXTAUTH_SECRET) are still read, so adding it never locks anyone out.
 
 const ISSUER = 'Empire Admin'
 
@@ -31,7 +32,9 @@ export function encryptSecret(plain: string): string {
 export function decryptSecret(stored: string): { secret: string; stale: boolean } {
   const [version, iv, tag, data] = stored.split('.')
   if (version !== 'v1' || !iv || !tag || !data) throw new Error('Unrecognised encrypted value')
-  const materials = [currentMaterial(), process.env.MFA_ENCRYPTION_KEY_PREVIOUS].filter(Boolean) as string[]
+  const materials = [
+    ...new Set([currentMaterial(), process.env.MFA_ENCRYPTION_KEY_PREVIOUS, process.env.NEXTAUTH_SECRET, process.env.AUTH_SECRET].filter(Boolean) as string[]),
+  ]
   for (const [index, material] of materials.entries()) {
     try {
       const decipher = createDecipheriv('aes-256-gcm', keyFrom(material), Buffer.from(iv, 'base64url'))
