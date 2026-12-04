@@ -158,3 +158,18 @@ allow entry for `noreply@empirecleaning.com.au` (Microsoft 365 → Defender → 
   mailbox until someone deletes them, so set a reminder to clear them on the same schedule.
 - Emails that fail to send are logged (Vercel → Logs, search `notification email failed`) and flagged in
   `/admin/enquiries`; bookings log `email failed` too.
+
+## Security settings and admin sign-in
+
+**Settings in Vercel** (Settings → Environment Variables, Production, then redeploy):
+
+| Name | Needed? | What it does |
+|---|---|---|
+| `CRON_SECRET` | **Required** | A long random value. Without it the daily clean-up refuses to run and nothing is deleted on schedule. |
+| `MFA_ENCRYPTION_KEY` | Recommended | A long random value used only to encrypt two-factor secrets. Set it before anyone sets up two-factor sign-in. If unset, `NEXTAUTH_SECRET` is used. To change it later, move the old value to `MFA_ENCRYPTION_KEY_PREVIOUS`. |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` | Optional | Both from a Cloudflare Turnstile widget. Switches the form CAPTCHA on. Add Turnstile to the Privacy Policy first. |
+
+**Admin sign-in** needs a password and a code from an authenticator app. The first sign-in after this change goes
+straight to the setup page. Keep the recovery codes somewhere safe. Sessions last at most 12 hours, and changing the
+password signs everyone out. Lost phone and no recovery codes: run `npm run admin:reset-mfa` on a computer that has
+the database settings.
