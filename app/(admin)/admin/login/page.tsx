@@ -7,11 +7,14 @@ const MESSAGES = {
   invalid: 'Invalid email or password.',
   // Matches TooManyAttempts in lib/login-guard.ts
   too_many_attempts: 'Too many failed sign-in attempts from this connection. Please wait 15 minutes and try again.',
+  // Match MfaRequired and MfaInvalid in lib/auth.ts
+  mfa_invalid: 'That code did not match. Enter the newest code from your authenticator app, or a recovery code.',
 } as const
 
 export default function AdminLoginPage() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const [needsCode, setNeedsCode] = useState(false)
   const passwordRef = useRef<HTMLInputElement>(null)
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
@@ -22,8 +25,19 @@ export default function AdminLoginPage() {
     const email = (form.elements.namedItem('email') as HTMLInputElement).value
     const password = (form.elements.namedItem('password') as HTMLInputElement).value
 
-    const res = await signIn('credentials', { email, password, redirect: false })
-    if (res?.error) {
+    const code = (form.elements.namedItem('code') as HTMLInputElement | null)?.value.trim() ?? ''
+    const res = await signIn('credentials', { email, password, ...(code ? { code } : {}), redirect: false })
+    if (res?.code === 'mfa_required') {
+      // The password was right: show the code box and keep what was typed.
+      setNeedsCode(true)
+      setPending(false)
+    } else if (res?.code === 'mfa_invalid') {
+      setError(MESSAGES.mfa_invalid)
+      setPending(false)
+      const box = form.elements.namedItem('code') as HTMLInputElement
+      box.value = ''
+      box.focus()
+    } else if (res?.error) {
       setError(res.code === 'too_many_attempts' ? MESSAGES.too_many_attempts : MESSAGES.invalid)
       setPending(false)
       // Clear the wrong password and put the cursor back on it, ready for another try.
@@ -86,6 +100,22 @@ export default function AdminLoginPage() {
               className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#d4a017] focus:border-transparent"
             />
           </div>
+          {needsCode && (
+            <div>
+              <label htmlFor="code" className="block text-sm font-medium text-gray-700 mb-1.5">
+                Authentication code
+              </label>
+              <input
+                id="code"
+                name="code"
+                autoFocus
+                required
+                autoComplete="one-time-code"
+                className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-[#d4a017] focus:border-transparent"
+              />
+              <p className="mt-1 text-xs text-gray-600">The 6 digits from your authenticator app, or a recovery code.</p>
+            </div>
+          )}
           <button
             type="submit"
             disabled={pending}

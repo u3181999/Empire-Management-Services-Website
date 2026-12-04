@@ -202,10 +202,27 @@ model Admin {
   email     String   @unique
   password  String
   name      String
+  // Two-factor sign-in (lib/mfa.ts). The secret is encrypted; recovery codes are stored only as hashes.
+  totpSecret    String?
+  totpEnabledAt DateTime?
+  lastTotpStep  Int       @default(0)
+  recoveryCodes String[]  @default([])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("admins")
+}
+
+// What was done in the admin area and by sign-in attempts. Holds no passwords, codes or customer details.
+model AdminAudit {
+  id        String   @id @default(cuid())
+  action    String
+  detail    String   @default("")
+  ipHash    String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("admin_audit")
 }
 
 model Testimonial {

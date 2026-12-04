@@ -32,7 +32,8 @@ async function main() {
     data: { password: await bcrypt.hash(password, 12) },
   })
 
-  console.log(`✅ Password updated for ${email}`)
+  await prisma.adminAudit.create({ data: { action: 'password.changed', detail: 'changed from the command line' } })
+  console.log(`✅ Password updated for ${email}. Anyone already signed in is signed out.`)
 }
 
 main()

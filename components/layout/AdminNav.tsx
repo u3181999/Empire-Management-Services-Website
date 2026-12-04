@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Calendar, FileText, LogOut, Star, Inbox } from 'lucide-react'
+import { LayoutDashboard, Calendar, FileText, LogOut, Star, Inbox, ShieldCheck } from 'lucide-react'
 import { signOut } from 'next-auth/react'
 
 const NAV = [
@@ -11,6 +11,7 @@ const NAV = [
   { href: '/admin/enquiries', label: 'Enquiries', icon: Inbox, exact: false },
   { href: '/admin/testimonials', label: 'Testimonials', icon: Star, exact: false },
   { href: '/admin/blog', label: 'Blog', icon: FileText, exact: false },
+  { href: '/admin/security', label: 'Security', icon: ShieldCheck, exact: false },
 ]
 
 export default function AdminNav() {

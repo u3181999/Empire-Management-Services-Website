@@ -1,7 +1,8 @@
 import type { NextAuthConfig } from 'next-auth'
 
 export const authConfig: NextAuthConfig = {
-  session: { strategy: 'jwt' },
+  // 8 idle hours (lib/auth.ts also ends a session 12 hours after sign-in). Set here so the route guard agrees.
+  session: { strategy: 'jwt', maxAge: 8 * 60 * 60, updateAge: 15 * 60 },
   pages: { signIn: '/admin/login' },
   providers: [],
   callbacks: {

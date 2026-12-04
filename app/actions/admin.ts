@@ -1,14 +1,11 @@
 'use server'
 
 import { z } from 'zod'
+import { httpsUrl } from '@/lib/validate'
 import { prisma } from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
-import { auth } from '@/lib/auth'
-
-async function requireAdmin() {
-  const session = await auth()
-  if (!session) throw new Error('Unauthorized')
-}
+import { requireAdmin } from '@/lib/admin-guard'
+import { audit } from '@/lib/audit'
 
 const bookingStatusSchema = z.object({
   bookingId: z.string().cuid(),
@@ -29,6 +26,7 @@ export async function updateBookingStatus(formData: FormData) {
     where: { id: parsed.data.bookingId },
     data: { status: parsed.data.status },
   })
+  await audit('booking.status', `${parsed.data.bookingId} -> ${parsed.data.status}`)
 
   revalidatePath('/admin/bookings')
 }
@@ -41,6 +39,7 @@ export async function deleteBooking(formData: FormData) {
   await requireAdmin()
   const id = z.string().cuid().parse(formData.get('id'))
   await prisma.booking.deleteMany({ where: { id } })
+  await audit('booking.delete', id)
   revalidatePath('/admin/bookings')
   revalidatePath('/admin')
 }
@@ -49,6 +48,7 @@ export async function deleteEnquiry(formData: FormData) {
   await requireAdmin()
   const id = z.string().cuid().parse(formData.get('id'))
   await prisma.enquiry.deleteMany({ where: { id } })
+  await audit('enquiry.delete', id)
   revalidatePath('/admin/enquiries')
 }
 
@@ -56,6 +56,7 @@ export async function deleteJobApplication(formData: FormData) {
   await requireAdmin()
   const id = z.string().cuid().parse(formData.get('id'))
   await prisma.jobApplication.deleteMany({ where: { id } })
+  await audit('application.delete', id)
   revalidatePath('/admin/enquiries')
 }
 
@@ -75,7 +76,7 @@ const blogPostSchema = z.object({
     .min(10, 'Summary must be at least 10 characters.')
     .max(500, 'Summary must be 500 characters or fewer.'),
   content: z.string().min(10, 'The post body must be at least 10 characters.'),
-  imageUrl: z.string().url('Image address must be a full link starting with https://').optional().or(z.literal('')),
+  imageUrl: httpsUrl('Image address must be a full link starting with https://').optional().or(z.literal('')),
   isPublished: z.boolean().default(false),
   categoryId: z.string().optional().or(z.literal('')),
 })
@@ -147,6 +148,8 @@ export async function saveBlogPost(
     throw e
   }
 
+  await audit('blog.save', `${data.slug}${data.isPublished ? ' (published)' : ' (draft)'}`)
+
   revalidatePath('/blog')
   revalidatePath(`/blog/${data.slug}`)
   if (existing && existing.slug !== data.slug) revalidatePath(`/blog/${existing.slug}`)
@@ -159,6 +162,7 @@ export async function deleteBlogPost(formData: FormData) {
   await requireAdmin()
   const id = z.string().cuid().parse(formData.get('id'))
   const post = await prisma.blogPost.delete({ where: { id } })
+  await audit('blog.delete', post.slug)
   revalidatePath('/blog')
   revalidatePath(`/blog/${post.slug}`)
   revalidatePath('/admin/blog')
@@ -175,7 +179,7 @@ const testimonialSchema = z.object({
   // 0 means the client gave words but no star rating: the site then shows no stars rather than inventing them.
   rating: z.coerce.number().int().min(0).max(5).default(5),
   source: z.string().min(1).max(50).default('Google'),
-  reviewUrl: z.string().url().optional().or(z.literal('')),
+  reviewUrl: httpsUrl('The review link must start with https://').optional().or(z.literal('')),
   isPublished: z.preprocess((v) => v === 'true' || v === true, z.boolean()).default(false),
   sortOrder: z.coerce.number().int().default(0),
 })
@@ -208,6 +212,7 @@ export async function createTestimonial(
       reviewUrl: parsed.data.reviewUrl || null,
     },
   })
+  await audit('review.create')
 
   revalidatePath('/admin/testimonials')
   revalidatePath('/')
@@ -239,6 +244,7 @@ export async function updateTestimonial(
 
   if (!parsed.success) return { success: false, error: parsed.error.issues[0].message }
 
+  await audit('review.update', id)
   await prisma.testimonial.update({
     where: { id },
     data: {
@@ -259,6 +265,7 @@ export async function deleteTestimonial(formData: FormData) {
   await requireAdmin()
   const id = z.string().cuid().parse(formData.get('id'))
   await prisma.testimonial.delete({ where: { id } })
+  await audit('review.delete', id)
   revalidatePath('/admin/testimonials')
   revalidatePath('/')
   revalidatePath('/testimonials')
